@@ -2,6 +2,7 @@ import { isTurnLimitError } from "./lib/errors.js";
 import { buildTranscript, extractSummaryText } from "./lib/transcript.js";
 
 const MAX_RECOVERIES_PER_TASK = 3;
+const EXTENSION_VERSION = "0.1.1";
 const SUMMARY_MAX_TOKENS = 2500;
 const SUMMARY_CHAR_MULTIPLIER = 2;
 const SUMMARY_CHAR_CAP = 500_000;
@@ -71,10 +72,32 @@ export default function register(pi) {
     recoveries: 0,
   };
 
+  pi.registerCommand("turn-limit-status", {
+    description: "Show turn-limit recovery status and the current session response count",
+    handler: (_args, ctx) => {
+      const branch = ctx.sessionManager.getBranch();
+      const responses = branch
+        .filter((entry) => entry?.type === "message" && entry.message?.role === "assistant" &&
+          (entry.message.provider || entry.message.model))
+        .map((entry) => entry.message);
+      const errors = responses.filter((message) => message.stopReason === "error").length;
+      const toolUses = responses.filter((message) => message.stopReason === "toolUse").length;
+      const model = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "no model selected";
+      notify(ctx,
+        `pi-turn-limit-recovery v${EXTENSION_VERSION} loaded · ${model} · ${responses.length} recorded assistant responses (${toolUses} tool-call responses, ${errors} errors) · recovery budget ${state.recoveries}/${MAX_RECOVERIES_PER_TASK}. Provider-side retries may not appear in this count.`,
+        "info");
+    },
+  });
+
   pi.on("session_start", () => reset(state));
   pi.on("session_tree", () => reset(state));
   pi.on("session_shutdown", () => reset(state));
-  pi.on("model_select", () => reset(state));
+  pi.on("model_select", () => {
+    // Switching models invalidates an in-flight recovery candidate, but does not
+    // create a new task or replenish its recovery budget.
+    state.generation++;
+    state.candidate = undefined;
+  });
   pi.on("input", () => reset(state));
 
   pi.on("turn_end", (event, ctx) => {

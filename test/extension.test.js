@@ -12,13 +12,18 @@ const model = {
 
 function createHarness({ pending = [], summaryStopReason = "stop", changeModelDuringSummary = false } = {}) {
   const handlers = new Map();
+  const commands = new Map();
   const notifications = [];
   const requests = [];
+  const branch = [];
   const ctx = {
     model,
     hasUI: true,
     ui: { notify: (...args) => notifications.push(args) },
-    sessionManager: { getSessionId: () => "session-1" },
+    sessionManager: {
+      getSessionId: () => "session-1",
+      getBranch: () => branch,
+    },
     hasPendingMessages: () => pending.length > 0,
     modelRegistry: {
       streamSimple: (selectedModel, context, options) => {
@@ -37,9 +42,12 @@ function createHarness({ pending = [], summaryStopReason = "stop", changeModelDu
       },
     },
   };
-  const pi = { on: (name, handler) => handlers.set(name, handler) };
+  const pi = {
+    on: (name, handler) => handlers.set(name, handler),
+    registerCommand: (name, command) => commands.set(name, command),
+  };
   register(pi);
-  return { handlers, notifications, requests, ctx };
+  return { handlers, commands, notifications, requests, branch, ctx };
 }
 
 function errorFixture() {
@@ -120,6 +128,34 @@ test("stops when summary generation fails or the selected model changes", async 
   const changed = createHarness({ changeModelDuringSummary: true });
   const changedResult = await recoverOnce(changed);
   assert.equal(changedResult, undefined);
+});
+
+test("keeps the per-task recovery budget when the selected model changes", async () => {
+  const harness = createHarness();
+  const first = await recoverOnce(harness);
+  assert.equal(first.continue, true);
+
+  harness.ctx.model = { ...model, id: "gpt-6.2-sol" };
+  harness.handlers.get("model_select")({ model: harness.ctx.model }, harness.ctx);
+
+  assert.equal((await recoverOnce(harness)).continue, true);
+  assert.equal((await recoverOnce(harness)).continue, true);
+  assert.equal(await recoverOnce(harness), undefined);
+});
+
+test("status command proves runtime loading and reports saved assistant responses", async () => {
+  const harness = createHarness();
+  harness.branch.push(
+    { type: "message", message: { role: "assistant", provider: "xingchi", model: "gpt", stopReason: "toolUse" } },
+    { type: "message", message: { role: "assistant", provider: "xingchi", model: "gpt", stopReason: "error" } },
+    { type: "message", message: { role: "user", content: "task" } },
+  );
+  const command = harness.commands.get("turn-limit-status");
+  assert.ok(command);
+  await command.handler("", harness.ctx);
+  assert.match(harness.notifications.at(-1)[0], /v0\.1\.1 loaded/);
+  assert.match(harness.notifications.at(-1)[0], /2 recorded assistant responses/);
+  assert.match(harness.notifications.at(-1)[0], /1 tool-call responses, 1 errors/);
 });
 
 test("bounds retries per task and resets the budget on fresh user input", async () => {
