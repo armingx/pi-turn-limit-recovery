@@ -1,0 +1,14 @@
+{
+  "name": "pi-turn-limit-recovery",
+  "version": "0.1.0",
+  "description": "Provider-agnostic Pi extension that compacts and resumes only after an explicit conversation turn-limit error.",
+  "keywords": ["pi-package", "pi-extension", "turn-limit", "recovery"],
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "pi": {
+    "extensions": ["./index.js"],
+    "changelogPath": "./CHANGELOG.md"
+  }
+}
